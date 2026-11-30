@@ -312,6 +312,7 @@ export const TopNavbar = () => {
       <CloseMonthModal
         isOpen={isCloseModalOpen}
         onClose={() => setIsCloseModalOpen(false)}
+        sport={sport}
         monthYear={selectedMonth}
         formattedMonth={formattedMonth}
         coachesBreakdown={coachesBreakdown}

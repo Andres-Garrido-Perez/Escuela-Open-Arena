@@ -85,14 +85,14 @@ export const useSchedule = () => {
     fetchSchedule();
   }, [fetchSchedule, refreshKey]);
 
-  const isClosed = Boolean(isMonthClosed?.(selectedMonth));
+  const isClosed = Boolean(isMonthClosed?.(selectedMonth, sport));
   const isLocked = isClosed && !isCurrentMonthUnlocked;
 
-  // Snapshot for closed months
+  // Snapshot for closed months (specific to the active sport)
   const snapshot = useMemo(() => {
     if (!isLocked || !selectedMonth) return null;
-    return getMonthSnapshot(adminId, selectedMonth);
-  }, [isLocked, selectedMonth, adminId, refreshKey]);
+    return getMonthSnapshot(adminId, sport, selectedMonth);
+  }, [isLocked, selectedMonth, adminId, sport, refreshKey]);
 
   // Si el mes está cerrado pero todavía no tenía snapshot guardado en esta máquina,
   // guardamos automáticamente el estado para que quede congelado desde este instante
@@ -101,14 +101,14 @@ export const useSchedule = () => {
       isLocked &&
       selectedMonth &&
       slots.length > 0 &&
-      !hasMonthSnapshot(adminId, selectedMonth)
+      !hasMonthSnapshot(adminId, sport, selectedMonth)
     ) {
-      saveMonthSnapshot(adminId, selectedMonth, {
+      saveMonthSnapshot(adminId, sport, selectedMonth, {
         slots,
         enrollments,
       });
     }
-  }, [isLocked, selectedMonth, slots, enrollments, adminId]);
+  }, [isLocked, selectedMonth, slots, enrollments, adminId, sport]);
 
   const effectiveAllSlots = isLocked && snapshot?.slots ? snapshot.slots : slots;
   const effectiveEnrollments =

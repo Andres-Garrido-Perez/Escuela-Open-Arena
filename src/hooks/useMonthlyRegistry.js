@@ -5,7 +5,7 @@ import { useSchool } from '../context/SchoolContext';
 
 export const useMonthlyRegistry = () => {
   const { adminId } = useAuth();
-  const { selectedMonth, refreshKey, triggerRefresh, isMonthClosed } = useSchool();
+  const { selectedMonth, refreshKey, triggerRefresh, isMonthClosed, sport } = useSchool();
   const [allEntries, setAllEntries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -47,7 +47,7 @@ export const useMonthlyRegistry = () => {
   const registryMap = useMemo(() => {
     if (!selectedMonth) return {};
 
-    const isCurrentClosed = Boolean(isMonthClosed?.(selectedMonth));
+    const isCurrentClosed = Boolean(isMonthClosed?.(selectedMonth, sport));
 
     // Agrupar entradas históricas por student_id
     const entriesByStudent = {};
@@ -116,7 +116,7 @@ export const useMonthlyRegistry = () => {
     });
 
     return map;
-  }, [allEntries, selectedMonth, isMonthClosed]);
+  }, [allEntries, selectedMonth, isMonthClosed, sport]);
 
   const getStudentStatus = (studentId) => {
     return registryMap[studentId]?.status || 'pagado';
@@ -168,7 +168,7 @@ export const useMonthlyRegistry = () => {
           if (e.month_year === selectedMonth) {
             return optimisticCurrent;
           }
-          if (e.month_year > selectedMonth && !isMonthClosed?.(e.month_year)) {
+          if (e.month_year > selectedMonth && !isMonthClosed?.(e.month_year, sport)) {
             return { ...e, status };
           }
         }
@@ -220,7 +220,7 @@ export const useMonthlyRegistry = () => {
         .gt('month_year', selectedMonth);
 
       const unclosedFutureIds = (futureEntries || [])
-        .filter((entry) => !isMonthClosed?.(entry.month_year))
+        .filter((entry) => !isMonthClosed?.(entry.month_year, sport))
         .map((entry) => entry.id);
 
       if (unclosedFutureIds.length > 0) {

@@ -6,6 +6,7 @@ import { Lock, AlertTriangle, CheckCircle2, ShieldCheck, Calendar } from 'lucide
 export const CloseMonthModal = ({
   isOpen,
   onClose,
+  sport = 'tenis',
   monthYear,
   formattedMonth,
   coachesBreakdown = [],
@@ -16,6 +17,9 @@ export const CloseMonthModal = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
+
+  const sportLabel = sport === 'padel' ? 'Pádel' : 'Tenis';
+  const sportEmoji = sport === 'padel' ? '🏸' : '🎾';
 
   const handleConfirm = async () => {
     try {
@@ -40,17 +44,17 @@ export const CloseMonthModal = ({
       onClose={onClose}
       title={
         !isAlreadyClosed
-          ? 'Cerrar Mes y Guardar Histórico'
+          ? `Cerrar Mes de ${sportLabel} y Guardar Histórico`
           : hasPendingChanges
-          ? 'Actualizar Cierre de Mes'
-          : 'Mes Ya Cerrado'
+          ? `Actualizar Cierre de ${sportLabel}`
+          : `Mes de ${sportLabel} Ya Cerrado`
       }
       subtitle={
         !isAlreadyClosed
-          ? `Confirmar el cierre oficial para ${formattedMonth} (${monthYear})`
+          ? `Confirmar el cierre oficial de ${sportLabel} para ${formattedMonth} (${monthYear})`
           : hasPendingChanges
-          ? `Se detectaron cambios en ${formattedMonth}. Pulsa para actualizar el histórico guardado.`
-          : `El histórico de ${formattedMonth} está al día con los datos actuales.`
+          ? `Se detectaron cambios en ${sportLabel} para ${formattedMonth}. Pulsa para actualizar el histórico guardado.`
+          : `El histórico de ${sportLabel} para ${formattedMonth} está al día con los datos actuales.`
       }
       maxWidth="max-w-md"
     >
@@ -68,16 +72,23 @@ export const CloseMonthModal = ({
               <CheckCircle2 className="w-6 h-6" />
             </div>
             <h3 className="text-base font-black text-slate-800">
-              ¡Cierre Guardado con Éxito!
+              ¡Cierre de {sportLabel} Guardado con Éxito!
             </h3>
             <p className="text-xs text-slate-500">
-              El cierre de {formattedMonth} ha quedado registrado con éxito en el histórico.
+              El cierre de {sportLabel} para {formattedMonth} ha quedado registrado con éxito en el histórico sin afectar a otros deportes.
             </p>
           </div>
         ) : (
           <>
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2 text-xs">
               <div className="flex items-center justify-between">
+                <span className="text-slate-500 font-medium">Deporte:</span>
+                <span className="font-bold text-slate-800 flex items-center gap-1">
+                  <span>{sportEmoji}</span>
+                  <span>Escuela de {sportLabel}</span>
+                </span>
+              </div>
+              <div className="flex items-center justify-between border-t border-slate-200/60 pt-2">
                 <span className="text-slate-500 font-medium flex items-center gap-1.5">
                   <Calendar className="w-3.5 h-3.5 text-slate-400" />
                   Mes:
@@ -102,7 +113,7 @@ export const CloseMonthModal = ({
                 <span>¿Qué ocurre al cerrar el mes?</span>
               </div>
               <p className="m-0 text-amber-800 leading-relaxed">
-                Se guardará una instantánea del estado de {formattedMonth} en el histórico oficial. Podrás consultarlo siempre en el Histórico aunque cambien los alumnos o cuadrantes en el futuro.
+                Se guardará una instantánea del estado de <strong>{sportLabel}</strong> en {formattedMonth} en el histórico oficial. Los cierres de Tenis y Pádel son completamente independientes y no se verán afectados entre sí.
               </p>
             </div>
 
@@ -119,9 +130,9 @@ export const CloseMonthModal = ({
                 className="bg-slate-900 hover:bg-slate-800 text-white"
               >
                 {!isAlreadyClosed
-                  ? 'Confirmar y Cerrar Mes'
+                  ? `Confirmar y Cerrar ${sportLabel}`
                   : hasPendingChanges
-                  ? 'Actualizar Cierre'
+                  ? `Actualizar Cierre de ${sportLabel}`
                   : 'Volver a Guardar'}
               </Button>
             </div>

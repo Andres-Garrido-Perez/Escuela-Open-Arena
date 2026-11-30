@@ -79,23 +79,55 @@ export const SchoolProvider = ({ children }) => {
     setRefreshKey((prev) => prev + 1);
   }, []);
 
-  // Closed months tracking (from monthly_closures)
+  // Closed months tracking (from monthly_closures, separated by sport: 'tenis' and 'padel')
+  const [closedMonthsBySport, setClosedMonthsBySport] = useState({
+    tenis: new Set(),
+    padel: new Set(),
+  });
   const [closedMonths, setClosedMonths] = useState(new Set());
 
   const fetchClosedMonths = useCallback(async () => {
     if (!adminId) {
+      setClosedMonthsBySport({ tenis: new Set(), padel: new Set() });
       setClosedMonths(new Set());
       return;
     }
     try {
-      const { data, error } = await supabase
-        .from('monthly_closures')
-        .select('month_year')
-        .eq('admin_id', adminId);
+      const [{ data: closuresData, error: closureErr }, { data: coachesData, error: coachErr }] =
+        await Promise.all([
+          supabase
+            .from('monthly_closures')
+            .select('month_year, coach_id')
+            .eq('admin_id', adminId),
+          supabase
+            .from('coaches')
+            .select('id, sport')
+            .eq('admin_id', adminId),
+        ]);
 
-      if (!error && data) {
-        const set = new Set(data.map((r) => r.month_year).filter(Boolean));
-        setClosedMonths(set);
+      if (!closureErr && closuresData) {
+        const coachSportMap = (coachesData || []).reduce((acc, c) => {
+          acc[c.id] = c.sport || 'tenis';
+          return acc;
+        }, {});
+
+        const tenisSet = new Set();
+        const padelSet = new Set();
+        const allSet = new Set();
+
+        closuresData.forEach((row) => {
+          if (!row.month_year) return;
+          allSet.add(row.month_year);
+          const rowSport = coachSportMap[row.coach_id] || 'tenis';
+          if (rowSport === 'padel') {
+            padelSet.add(row.month_year);
+          } else {
+            tenisSet.add(row.month_year);
+          }
+        });
+
+        setClosedMonthsBySport({ tenis: tenisSet, padel: padelSet });
+        setClosedMonths(allSet);
       }
     } catch (err) {
       console.error('Error fetching closed months:', err);
@@ -106,29 +138,45 @@ export const SchoolProvider = ({ children }) => {
     fetchClosedMonths();
   }, [fetchClosedMonths, refreshKey]);
 
+  // isMonthClosed checks sport-specific closure if targetSport or active sport is provided
   const isMonthClosed = useCallback(
-    (monthYear) => closedMonths.has(monthYear),
-    [closedMonths]
+    (monthYear, targetSport = null) => {
+      const effectiveSport = targetSport || sport;
+      if (effectiveSport && closedMonthsBySport[effectiveSport]) {
+        return closedMonthsBySport[effectiveSport].has(monthYear);
+      }
+      return closedMonths.has(monthYear);
+    },
+    [closedMonthsBySport, closedMonths, sport]
   );
 
-  const isCurrentMonthClosed = closedMonths.has(selectedMonth);
+  const isCurrentMonthClosed = isMonthClosed(selectedMonth, sport);
 
   // Set of months that are closed in DB, but currently unlocked for editing in this session
+  // Scoped by sport: "${sport}_${monthYear}"
   const [unlockedMonths, setUnlockedMonths] = useState(new Set());
 
-  const unlockMonthForEditing = useCallback((monthYear) => {
-    setUnlockedMonths((prev) => new Set([...prev, monthYear]));
-  }, []);
+  const unlockMonthForEditing = useCallback(
+    (monthYear, targetSport = null) => {
+      const effectiveSport = targetSport || sport;
+      setUnlockedMonths((prev) => new Set([...prev, `${effectiveSport}_${monthYear}`]));
+    },
+    [sport]
+  );
 
-  const lockMonthEditing = useCallback((monthYear) => {
-    setUnlockedMonths((prev) => {
-      const next = new Set(prev);
-      next.delete(monthYear);
-      return next;
-    });
-  }, []);
+  const lockMonthEditing = useCallback(
+    (monthYear, targetSport = null) => {
+      const effectiveSport = targetSport || sport;
+      setUnlockedMonths((prev) => {
+        const next = new Set(prev);
+        next.delete(`${effectiveSport}_${monthYear}`);
+        return next;
+      });
+    },
+    [sport]
+  );
 
-  const isCurrentMonthUnlocked = unlockedMonths.has(selectedMonth);
+  const isCurrentMonthUnlocked = unlockedMonths.has(`${sport}_${selectedMonth}`);
 
   // Closed month action guard modal
   const [closedMonthModal, setClosedMonthModal] = useState({
@@ -144,8 +192,11 @@ export const SchoolProvider = ({ children }) => {
   const checkClosedMonthAction = useCallback(
     (actionFn, actionName = 'modificar este mes') => {
       return new Promise((resolve, reject) => {
-        // 1. Si el mes no está cerrado, proceder directamente
-        if (!closedMonths.has(selectedMonth) || unlockedMonths.has(selectedMonth)) {
+        const isClosedForSport = Boolean(closedMonthsBySport[sport]?.has(selectedMonth));
+        const isUnlockedForSport = unlockedMonths.has(`${sport}_${selectedMonth}`);
+
+        // 1. Si el mes no está cerrado para este deporte o ya está desbloqueado, proceder directamente
+        if (!isClosedForSport || isUnlockedForSport) {
           try {
             const res = actionFn();
             return resolve(res);
@@ -160,8 +211,8 @@ export const SchoolProvider = ({ children }) => {
           actionName,
           onConfirm: async () => {
             try {
-              // Desbloquear este mes para que los cambios siguientes en este mes no vuelvan a preguntar hasta cerrarlo
-              setUnlockedMonths((prev) => new Set([...prev, selectedMonth]));
+              // Desbloquear este mes para que los cambios siguientes en este deporte no vuelvan a preguntar hasta cerrarlo
+              setUnlockedMonths((prev) => new Set([...prev, `${sport}_${selectedMonth}`]));
               setClosedMonthModal((prev) => ({ ...prev, isOpen: false, onConfirm: null }));
               const res = await actionFn();
               resolve(res);
@@ -172,7 +223,7 @@ export const SchoolProvider = ({ children }) => {
         });
       });
     },
-    [closedMonths, selectedMonth, unlockedMonths]
+    [closedMonthsBySport, sport, selectedMonth, unlockedMonths]
   );
 
   // Supabase Realtime: Sincronización instantánea en vivo en toda la web sin necesidad de recargar la página
@@ -271,6 +322,7 @@ export const SchoolProvider = ({ children }) => {
         seedSchoolData,
         isSeeding,
         closedMonths,
+        closedMonthsBySport,
         isMonthClosed,
         isCurrentMonthClosed,
         unlockedMonths,

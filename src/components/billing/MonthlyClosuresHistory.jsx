@@ -1,6 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useMonthlyClosures } from '../../hooks/useMonthlyClosures';
 import { useCoaches } from '../../hooks/useCoaches';
+import { useSchool } from '../../context/SchoolContext';
 import { Badge } from '../ui/Badge';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
@@ -20,7 +21,15 @@ import { es } from 'date-fns/locale';
 export const MonthlyClosuresHistory = ({ isOpen, onClose }) => {
   const { closures, loading } = useMonthlyClosures();
   const { coaches } = useCoaches();
+  const { sport: schoolSport } = useSchool();
+  const [selectedSport, setSelectedSport] = useState(schoolSport || 'tenis');
   const [expandedMonths, setExpandedMonths] = useState({});
+
+  useEffect(() => {
+    if (schoolSport) {
+      setSelectedSport(schoolSport);
+    }
+  }, [schoolSport, isOpen]);
 
   const coachesById = useMemo(() => {
     return coaches.reduce((acc, c) => {
@@ -29,10 +38,15 @@ export const MonthlyClosuresHistory = ({ isOpen, onClose }) => {
     }, {});
   }, [coaches]);
 
-  // Group closures by month_year
+  // Filtrar cierres exclusivamente por el deporte seleccionado
+  const filteredClosures = useMemo(() => {
+    return closures.filter((c) => c.sport === selectedSport);
+  }, [closures, selectedSport]);
+
+  // Group closures by month_year for the selected sport
   const closuresByMonth = useMemo(() => {
     const grouped = {};
-    closures.forEach((item) => {
+    filteredClosures.forEach((item) => {
       const m = item.month_year;
       if (!grouped[m]) grouped[m] = [];
       grouped[m].push(item);
@@ -64,7 +78,7 @@ export const MonthlyClosuresHistory = ({ isOpen, onClose }) => {
         totalProfit,
       };
     });
-  }, [closures]);
+  }, [filteredClosures]);
 
   const toggleMonth = (m) => {
     setExpandedMonths((prev) => ({
@@ -116,28 +130,58 @@ export const MonthlyClosuresHistory = ({ isOpen, onClose }) => {
         </div>
       )}
 
-      {/* Badge de meses cerrados en vista Modal */}
-      {isOpen !== undefined && (
-        <div className="flex items-center justify-between bg-slate-50 border border-slate-200/80 rounded-xl px-3.5 py-2">
-          <span className="text-xs text-slate-600 font-medium">
-            Márgenes y facturación congelados:
+      {/* Selector de Deporte para el Histórico */}
+      <div className="flex items-center justify-between gap-3 bg-slate-50 border border-slate-200/80 rounded-xl px-3.5 py-2.5">
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+            Deporte:
           </span>
-          <span className="text-xs font-bold text-slate-700 bg-white px-2.5 py-1 rounded-lg border border-slate-200 flex items-center gap-1.5 shadow-2xs">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-            <span>{closuresByMonth.length} {closuresByMonth.length === 1 ? 'Mes cerrado' : 'Meses cerrados'}</span>
-          </span>
+          <div className="inline-flex p-0.5 bg-white rounded-lg border border-slate-200 shadow-2xs">
+            <button
+              type="button"
+              onClick={() => setSelectedSport('tenis')}
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-bold transition-all cursor-pointer ${
+                selectedSport === 'tenis'
+                  ? 'bg-[#0055A5] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <span>🎾</span>
+              <span>Tenis</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedSport('padel')}
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-bold transition-all cursor-pointer ${
+                selectedSport === 'padel'
+                  ? 'bg-[#0055A5] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <span>🏸</span>
+              <span>Pádel</span>
+            </button>
+          </div>
         </div>
-      )}
+
+        <span className="text-xs font-bold text-slate-700 bg-white px-2.5 py-1 rounded-lg border border-slate-200 flex items-center gap-1.5 shadow-2xs">
+          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+          <span>
+            {closuresByMonth.length}{' '}
+            {closuresByMonth.length === 1 ? 'Mes cerrado' : 'Meses cerrados'} ({selectedSport === 'padel' ? 'Pádel' : 'Tenis'})
+          </span>
+        </span>
+      </div>
 
       {/* List of Closed Months */}
       {closuresByMonth.length === 0 ? (
         <div className="py-8 text-center bg-slate-50/60 rounded-xl border border-dashed border-slate-200 px-4">
           <Lock className="w-8 h-8 text-slate-300 mx-auto mb-2" />
           <p className="text-xs font-bold text-slate-600 m-0">
-            Aún no se ha cerrado ningún mes.
+            Aún no se ha cerrado ningún mes en {selectedSport === 'padel' ? 'Pádel' : 'Tenis'}.
           </p>
           <p className="text-[11px] text-slate-400 mt-1 max-w-sm mx-auto">
-            Utiliza el botón <span className="font-bold text-slate-700">"🔒 Cerrar Mes y Guardar Histórico"</span> situado arriba para congelar los datos del mes seleccionado.
+            Utiliza el botón <span className="font-bold text-slate-700">"🔒 Cerrar Mes"</span> para congelar los datos de este mes para la escuela de {selectedSport === 'padel' ? 'Pádel' : 'Tenis'}.
           </p>
         </div>
       ) : (
@@ -170,7 +214,7 @@ export const MonthlyClosuresHistory = ({ isOpen, onClose }) => {
                         </span>
                       </div>
                       <span className="text-[11px] text-slate-400">
-                        {monthGroup.items.length} monitores registrados en el cierre
+                        {monthGroup.items.length} monitores de {selectedSport === 'padel' ? 'pádel' : 'tenis'} registrados
                       </span>
                     </div>
                   </div>
@@ -226,7 +270,7 @@ export const MonthlyClosuresHistory = ({ isOpen, onClose }) => {
                   <div className="p-4 bg-white border-t border-slate-150">
                     <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
                       <Briefcase className="w-3.5 h-3.5 text-[#0055A5]" />
-                      <span>Desglose por Monitor en este cierre:</span>
+                      <span>Desglose por Monitor ({selectedSport === 'padel' ? 'Pádel' : 'Tenis'}):</span>
                     </h3>
 
                     <div className="overflow-x-auto">

@@ -15,6 +15,7 @@ export const useMonthlyCalculations = (targetMonth = null) => {
     selectedMonth: contextMonth,
     isCurrentMonthUnlocked,
     lockMonthEditing,
+    sport,
   } = useSchool();
   const selectedMonth = targetMonth || contextMonth;
 
@@ -220,7 +221,7 @@ export const useMonthlyCalculations = (targetMonth = null) => {
 
   // 3. Detect closures & pending changes
   const { isClosed, hasPendingChanges } = useMemo(() => {
-    const monthClosures = getClosuresForMonth(selectedMonth);
+    const monthClosures = getClosuresForMonth(selectedMonth, sport);
     if (!monthClosures || monthClosures.length === 0) {
       return { isClosed: false, hasPendingChanges: false };
     }
@@ -278,11 +279,11 @@ export const useMonthlyCalculations = (targetMonth = null) => {
       isClosed: true,
       hasPendingChanges: Boolean(isCurrentMonthUnlocked && changed),
     };
-  }, [getClosuresForMonth, selectedMonth, coachesBreakdown, isCurrentMonthUnlocked]);
+  }, [getClosuresForMonth, selectedMonth, sport, coachesBreakdown, isCurrentMonthUnlocked]);
 
   // Si el mes está cerrado y NO ha sido desbloqueado expresamente en esta sesión,
   // congelar los totales económicos a las cifras oficiales guardadas en el cierre.
-  const monthClosures = getClosuresForMonth(selectedMonth) || [];
+  const monthClosures = getClosuresForMonth(selectedMonth, sport) || [];
   const hasClosedRecords = isClosed && monthClosures.length > 0;
 
   const finalTotals = useMemo(() => {
@@ -353,13 +354,19 @@ export const useMonthlyCalculations = (targetMonth = null) => {
   ]);
 
   const handleCloseMonth = useCallback(async () => {
-    await closeMonth(selectedMonth, coachesBreakdown, rows, {
-      slots: allSlots || slots,
-      enrollments,
-      totals: finalTotals,
-    });
+    await closeMonth(
+      selectedMonth,
+      coachesBreakdown,
+      rows,
+      {
+        slots: allSlots || slots,
+        enrollments,
+        totals: finalTotals,
+      },
+      sport
+    );
     if (lockMonthEditing) {
-      lockMonthEditing(selectedMonth);
+      lockMonthEditing(selectedMonth, sport);
     }
   }, [
     closeMonth,
@@ -371,6 +378,7 @@ export const useMonthlyCalculations = (targetMonth = null) => {
     enrollments,
     finalTotals,
     lockMonthEditing,
+    sport,
   ]);
 
   return {

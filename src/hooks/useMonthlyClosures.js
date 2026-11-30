@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../config/supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import { useSchool } from '../context/SchoolContext';
-import { saveMonthSnapshot } from '../utils/closureSnapshot';
+import { saveMonthSnapshot, deleteMonthSnapshot } from '../utils/closureSnapshot';
 
 const generateUUID = () => {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -17,7 +17,7 @@ const generateUUID = () => {
 
 export const useMonthlyClosures = () => {
   const { adminId } = useAuth();
-  const { refreshKey, triggerRefresh } = useSchool();
+  const { refreshKey, triggerRefresh, sport: activeSchoolSport } = useSchool();
   const [closures, setClosures] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -32,14 +32,34 @@ export const useMonthlyClosures = () => {
     try {
       setLoading(true);
       setError(null);
-      const { data, error: err } = await supabase
-        .from('monthly_closures')
-        .select('id, admin_id, month_year, coach_id, total_revenue, coach_cost, net_profit')
-        .eq('admin_id', adminId)
-        .order('month_year', { ascending: false });
+      const [{ data: closureRows, error: closureErr }, { data: coachRows, error: coachErr }] =
+        await Promise.all([
+          supabase
+            .from('monthly_closures')
+            .select('id, admin_id, month_year, coach_id, total_revenue, coach_cost, net_profit')
+            .eq('admin_id', adminId)
+            .order('month_year', { ascending: false }),
+          supabase
+            .from('coaches')
+            .select('id, sport')
+            .eq('admin_id', adminId),
+        ]);
 
-      if (err) throw err;
-      setClosures(data || []);
+      if (closureErr) throw closureErr;
+      if (coachErr) throw coachErr;
+
+      const coachSportMap = (coachRows || []).reduce((acc, c) => {
+        acc[c.id] = c.sport || 'tenis';
+        return acc;
+      }, {});
+
+      // Asignar el deporte a cada fila de cierre según el monitor al que pertenece
+      const enriched = (closureRows || []).map((row) => ({
+        ...row,
+        sport: coachSportMap[row.coach_id] || 'tenis',
+      }));
+
+      setClosures(enriched);
     } catch (err) {
       console.error('Error fetching monthly closures:', err);
       setError(err.message);
@@ -52,29 +72,39 @@ export const useMonthlyClosures = () => {
     fetchClosures();
   }, [fetchClosures, refreshKey]);
 
-  // Check if a specific month is already closed
+  // Comprobar si un mes concreto está cerrado para un deporte determinado
   const isMonthClosed = useCallback(
-    (monthYear) => {
-      return closures.some((c) => c.month_year === monthYear);
+    (monthYear, targetSport = null) => {
+      const effectiveSport = targetSport || activeSchoolSport;
+      return closures.some((c) => {
+        if (c.month_year !== monthYear) return false;
+        if (effectiveSport) return c.sport === effectiveSport;
+        return true;
+      });
     },
-    [closures]
+    [closures, activeSchoolSport]
   );
 
-  // Get closures for a specific month
+  // Obtener cierres de un mes específico para un deporte determinado
   const getClosuresForMonth = useCallback(
-    (monthYear) => {
-      return closures.filter((c) => c.month_year === monthYear);
+    (monthYear, targetSport = null) => {
+      const effectiveSport = targetSport || activeSchoolSport;
+      return closures.filter((c) => {
+        if (c.month_year !== monthYear) return false;
+        if (effectiveSport) return c.sport === effectiveSport;
+        return true;
+      });
     },
-    [closures]
+    [closures, activeSchoolSport]
   );
 
-  // Close month & freeze figures for all coaches and students
-  // Close month & freeze figures for all coaches, schedules, and students
+  // Cerrar mes y congelar cifras para todos los monitores del deporte activo
   const closeMonth = async (
     monthYear,
     coachesData,
     studentRows = [],
-    extraSnapshotData = {}
+    extraSnapshotData = {},
+    targetSport = null
   ) => {
     if (!adminId) throw new Error('Usuario no autenticado');
     if (!monthYear) throw new Error('Mes no especificado');
@@ -82,30 +112,47 @@ export const useMonthlyClosures = () => {
       throw new Error('No hay datos de monitores para cerrar este mes.');
     }
 
+    const effectiveSport = targetSport || activeSchoolSport || 'tenis';
+
     try {
       setLoading(true);
       setError(null);
 
-      // Check existing closures for this month to handle updates
-      const { data: existingRows, error: fetchErr } = await supabase
-        .from('monthly_closures')
-        .select('id, coach_id')
-        .eq('admin_id', adminId)
-        .eq('month_year', monthYear);
+      // Comprobar cierres y monitores existentes para este mes
+      const [{ data: existingRows, error: fetchErr }, { data: coachRows }] = await Promise.all([
+        supabase
+          .from('monthly_closures')
+          .select('id, coach_id')
+          .eq('admin_id', adminId)
+          .eq('month_year', monthYear),
+        supabase
+          .from('coaches')
+          .select('id, sport')
+          .eq('admin_id', adminId),
+      ]);
 
       if (fetchErr) throw fetchErr;
+
+      const coachSportMap = (coachRows || []).reduce((acc, c) => {
+        acc[c.id] = c.sport || 'tenis';
+        return acc;
+      }, {});
 
       const existingByCoach = (existingRows || []).reduce((acc, row) => {
         if (row.coach_id) acc[row.coach_id] = row.id;
         return acc;
       }, {});
 
-      // Remove obsolete closures for coaches no longer present
+      // IMPORTANTE: Eliminar SOLO cierres obsoletos de monitores pertenecientes a ESTE deporte
+      // Jamás tocar ni borrar los cierres del otro deporte para este mes
       const currentCoachIds = new Set(
         coachesData.map((item) => item.coach?.id || item.coach_id).filter(Boolean)
       );
       const obsoleteRowIds = (existingRows || [])
-        .filter((row) => !currentCoachIds.has(row.coach_id))
+        .filter((row) => {
+          const rowSport = coachSportMap[row.coach_id] || 'tenis';
+          return rowSport === effectiveSport && !currentCoachIds.has(row.coach_id);
+        })
         .map((row) => row.id);
 
       if (obsoleteRowIds.length > 0) {
@@ -139,7 +186,7 @@ export const useMonthlyClosures = () => {
 
       if (upsertErr) throw upsertErr;
 
-      // Guardar instantánea congelada de todos los alumnos en monthly_registry para este mes cerrado
+      // Guardar instantánea congelada de alumnos en monthly_registry si procede
       if (studentRows && studentRows.length > 0) {
         try {
           const { data: existingRegs } = await supabase
@@ -174,9 +221,10 @@ export const useMonthlyClosures = () => {
         }
       }
 
-      // Guardar instantánea completa e inmutable en almacenamiento local persistente
-      saveMonthSnapshot(adminId, monthYear, {
+      // Guardar instantánea completa e inmutable por deporte en almacenamiento local
+      saveMonthSnapshot(adminId, effectiveSport, monthYear, {
         monthYear,
+        sport: effectiveSport,
         slots: extraSnapshotData.slots || [],
         enrollments: extraSnapshotData.enrollments || [],
         studentRows,
@@ -196,21 +244,49 @@ export const useMonthlyClosures = () => {
     }
   };
 
-  // Reabrir mes (elimina el cierre congelado de monthly_closures)
-  const reopenMonth = async (monthYear) => {
+  // Reabrir mes (elimina únicamente el cierre congelado del deporte indicado)
+  const reopenMonth = async (monthYear, targetSport = null) => {
     if (!adminId) throw new Error('Usuario no autenticado');
     if (!monthYear) throw new Error('Mes no especificado');
+
+    const effectiveSport = targetSport || activeSchoolSport || 'tenis';
 
     try {
       setLoading(true);
       setError(null);
-      const { error: delErr } = await supabase
-        .from('monthly_closures')
-        .delete()
-        .eq('admin_id', adminId)
-        .eq('month_year', monthYear);
 
-      if (delErr) throw delErr;
+      // Identificar solo las filas de monthly_closures pertenecientes a monitores de effectiveSport
+      const [{ data: existingRows }, { data: coachRows }] = await Promise.all([
+        supabase
+          .from('monthly_closures')
+          .select('id, coach_id')
+          .eq('admin_id', adminId)
+          .eq('month_year', monthYear),
+        supabase
+          .from('coaches')
+          .select('id, sport')
+          .eq('admin_id', adminId),
+      ]);
+
+      const coachSportMap = (coachRows || []).reduce((acc, c) => {
+        acc[c.id] = c.sport || 'tenis';
+        return acc;
+      }, {});
+
+      const rowIdsToDelete = (existingRows || [])
+        .filter((row) => (coachSportMap[row.coach_id] || 'tenis') === effectiveSport)
+        .map((row) => row.id);
+
+      if (rowIdsToDelete.length > 0) {
+        const { error: delErr } = await supabase
+          .from('monthly_closures')
+          .delete()
+          .in('id', rowIdsToDelete);
+
+        if (delErr) throw delErr;
+      }
+
+      deleteMonthSnapshot(adminId, effectiveSport, monthYear);
 
       await fetchClosures();
       if (triggerRefresh) triggerRefresh();

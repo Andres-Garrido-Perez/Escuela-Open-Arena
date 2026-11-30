@@ -97,14 +97,14 @@ export const MonthlyBillingTable = () => {
     }, {});
   }, [tariffs]);
 
-  const isMonthOfficiallyClosed = Boolean(isMonthClosed?.(selectedMonth));
+  const isMonthOfficiallyClosed = Boolean(isMonthClosed?.(selectedMonth, sport));
   const isMonthLocked = isMonthOfficiallyClosed && !isCurrentMonthUnlocked;
 
   // Snapshot for closed months
   const closureSnapshot = useMemo(() => {
     if (!isMonthLocked || !selectedMonth) return null;
-    return getMonthSnapshot(adminId, selectedMonth);
-  }, [isMonthLocked, selectedMonth, adminId]);
+    return getMonthSnapshot(adminId, sport, selectedMonth);
+  }, [isMonthLocked, selectedMonth, adminId, sport]);
 
   // Map student_id -> { student, tariff, status, price, notes }
   // DEFAULT STATUS IS 'pagado' (a petición del usuario)
@@ -209,11 +209,11 @@ export const MonthlyBillingTable = () => {
       rows.length > 0 &&
       (!closureSnapshot || !closureSnapshot.studentRows)
     ) {
-      saveMonthSnapshot(adminId, selectedMonth, {
+      saveMonthSnapshot(adminId, sport, selectedMonth, {
         studentRows: rows,
       });
     }
-  }, [isMonthLocked, selectedMonth, rows, closureSnapshot, adminId]);
+  }, [isMonthLocked, selectedMonth, rows, closureSnapshot, adminId, sport]);
 
   const formatMonthShort = (monthStr) => {
     if (!monthStr) return '';
@@ -359,7 +359,7 @@ export const MonthlyBillingTable = () => {
 
   // Detección inteligente de si el mes está cerrado y si han ocurrido cambios desde el cierre
   const { isClosed, hasPendingChanges } = useMemo(() => {
-    const monthClosures = getClosuresForMonth(selectedMonth);
+    const monthClosures = getClosuresForMonth(selectedMonth, sport);
     if (!monthClosures || monthClosures.length === 0) {
       return { isClosed: false, hasPendingChanges: false };
     }
@@ -417,11 +417,11 @@ export const MonthlyBillingTable = () => {
       isClosed: true,
       hasPendingChanges: Boolean(isCurrentMonthUnlocked && changed),
     };
-  }, [getClosuresForMonth, selectedMonth, coachesBreakdown, isCurrentMonthUnlocked]);
+  }, [getClosuresForMonth, selectedMonth, sport, coachesBreakdown, isCurrentMonthUnlocked]);
 
   // Si el mes está cerrado y NO ha sido desbloqueado expresamente en esta sesión,
   // congelar los totales económicos y desgloses a las cifras oficiales guardadas en el cierre.
-  const monthClosures = getClosuresForMonth(selectedMonth) || [];
+  const monthClosures = getClosuresForMonth(selectedMonth, sport) || [];
   const hasClosedRecords = isClosed && monthClosures.length > 0;
 
   const finalTotals = useMemo(() => {
