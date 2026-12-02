@@ -396,6 +396,7 @@ export const useSchedule = () => {
     daysOfWeek = [],
     startTime,
     endTime,
+    explicitTime = false,
     tariffId,
     levelLabel,
     categoryName,
@@ -415,48 +416,66 @@ export const useSchedule = () => {
 
     const effectiveSlots = [...(slots || [])];
 
+    const matchesGroup = (s) => {
+      // Match by exact tariff ID
+      if (tariffId && s.tariff_id === tariffId) return true;
+
+      // Match by level label or category name
+      const normLevel = (levelLabel || '').trim().toLowerCase();
+      const normCat = (categoryName || '').trim().toLowerCase();
+      const sLevel = (s.level_label || '').trim().toLowerCase();
+      const sCat = (s.category_name || '').trim().toLowerCase();
+
+      if (
+        normLevel &&
+        (sLevel === normLevel ||
+          sCat === normLevel ||
+          (normLevel.length > 3 && (sLevel.includes(normLevel) || normLevel.includes(sLevel))))
+      ) {
+        return true;
+      }
+
+      if (
+        normCat &&
+        (sLevel === normCat ||
+          sCat === normCat ||
+          (normCat.length > 3 && (sCat.includes(normCat) || normCat.includes(sCat))))
+      ) {
+        return true;
+      }
+
+      return false;
+    };
+
     for (const day of daysOfWeek) {
       const dayNum = Number(day);
       if (isNaN(dayNum) || dayNum < 1 || dayNum > 6) continue;
 
       const dayName = DAY_NAMES[dayNum] || `Día ${dayNum}`;
 
-      // 1. Group matching: Look for an existing class slot for this coach on this day of the SAME GROUP/LEVEL
-      // "si se crean 2 alumnos del mismo grupo para un profesor aunque pongas diferentes horas se deberia meter en el mismo grupo ya que un profe no va a dar 2 clases del mismo tipo en un dia en principio"
-      let targetSlot = effectiveSlots.find((s) => {
+      // 1. Búsqueda de grupo existente:
+      // - Si el usuario especificó una hora concreta (explicitTime=true, ej. 21:00), SOLO emparejar clases a esa misma hora.
+      // - Si lo dejó en automático (explicitTime=false), buscar clases del mismo grupo/nivel y priorizar las que tengan plazas libres.
+      const matchingSlots = effectiveSlots.filter((s) => {
         if (Number(s.day_of_week) !== dayNum) return false;
         if (s.sport && s.sport !== currentSport) return false;
         if (coachId && s.coach_id !== coachId) return false;
-
-        // Match by exact tariff ID
-        if (tariffId && s.tariff_id === tariffId) return true;
-
-        // Match by level label or category name
-        const normLevel = (levelLabel || '').trim().toLowerCase();
-        const normCat = (categoryName || '').trim().toLowerCase();
-        const sLevel = (s.level_label || '').trim().toLowerCase();
-        const sCat = (s.category_name || '').trim().toLowerCase();
-
-        if (
-          normLevel &&
-          (sLevel === normLevel ||
-            sCat === normLevel ||
-            (normLevel.length > 3 && (sLevel.includes(normLevel) || normLevel.includes(sLevel))))
-        ) {
-          return true;
+        if (explicitTime && (s.start_time || '').slice(0, 5) !== fallbackStartTime) {
+          return false;
         }
-
-        if (
-          normCat &&
-          (sLevel === normCat ||
-            sCat === normCat ||
-            (normCat.length > 3 && (sCat.includes(normCat) || normCat.includes(sCat))))
-        ) {
-          return true;
-        }
-
-        return false;
+        return matchesGroup(s);
       });
+
+      let targetSlot =
+        matchingSlots.find((s) =>
+          enrollments.some((e) => e.class_slot_id === s.id && e.student_id === studentId)
+        ) ||
+        matchingSlots.find((s) => {
+          const count = enrollments.filter((e) => e.class_slot_id === s.id).length;
+          const cap = Number(s.max_capacity) || Number(maxCapacity) || 4;
+          return count < cap;
+        }) ||
+        matchingSlots[0];
 
       // 2. If existing slot exists for this exact group/level, check capacity
       if (targetSlot) {
@@ -476,11 +495,12 @@ export const useSchedule = () => {
           continue;
         }
       } else {
-        // 3. If slot doesn't exist for this coach + group on this day: CREATE IT!
-        // Si el monitor ya imparte otra clase a esta hora, buscar la siguiente hora disponible
+        // 3. If slot doesn't exist for this coach + group (at this hour) on this day: CREATE IT!
+        // Si el usuario eligió una hora explícita, respetarla siempre.
+        // Solo buscar otra hora libre automáticamente si NO se indicó hora explícita.
         let slotStartTime = fallbackStartTime;
 
-        if (coachId) {
+        if (coachId && !explicitTime) {
           const isCoachBusy = (timeStr) => {
             const cleanTime = timeStr.slice(0, 5);
             return effectiveSlots.some(
@@ -582,7 +602,7 @@ export const useSchedule = () => {
 
     try {
       await fetchSchedule();
-    } catch (_) {}
+    } catch (_) { }
 
     if (triggerRefresh) triggerRefresh();
 

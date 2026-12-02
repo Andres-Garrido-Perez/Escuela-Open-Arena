@@ -166,6 +166,9 @@ export const StudentFormModal = ({
   // Conflict detection: contracted weekly hours vs days chosen
   const hasHoursConflict = contractedHoursNum > 0 && selectedDaysCount > contractedHoursNum;
 
+  // Hora explícita seleccionada por el usuario (vacío = modo automático)
+  const explicitStartTime = (assignedTime || '').trim().slice(0, 5);
+
   // Detección en tiempo real de grupos existentes y verificación de aforo completo
   const targetGroupSummary = useMemo(() => {
     if (!assignedCoachId || assignedDays.length === 0) {
@@ -174,6 +177,34 @@ export const StudentFormModal = ({
 
     const targetLevel = (selectedTariff?.level_label || selectedTariff?.category_name || '').trim().toLowerCase();
     const targetCat = (selectedTariff?.category_name || '').trim().toLowerCase();
+    const currentStudentId = studentToEdit?.id;
+
+    const matchesLevelOrTariff = (s) => {
+      if (tariffId && s.tariff_id === tariffId) return true;
+
+      const sLevel = (s.level_label || '').trim().toLowerCase();
+      const sCat = (s.category_name || '').trim().toLowerCase();
+
+      if (
+        targetLevel &&
+        (sLevel === targetLevel ||
+          sCat === targetLevel ||
+          (targetLevel.length > 3 && (sLevel.includes(targetLevel) || targetLevel.includes(sLevel))))
+      ) {
+        return true;
+      }
+
+      if (
+        targetCat &&
+        (sLevel === targetCat ||
+          sCat === targetCat ||
+          (targetCat.length > 3 && (sCat.includes(targetCat) || targetCat.includes(sCat))))
+      ) {
+        return true;
+      }
+
+      return false;
+    };
 
     const matches = [];
     const fullConflicts = [];
@@ -181,44 +212,37 @@ export const StudentFormModal = ({
     for (const dayNum of assignedDays) {
       const dayName = DAY_NAMES[dayNum] || `Día ${dayNum}`;
 
-      // Búsqueda de clase existente para este monitor y nivel en este día
-      let found = scheduleSlots.find((s) => {
+      // Búsqueda de clases existentes para este monitor y nivel en este día
+      // Si el usuario indicó una hora concreta (ej. 21:00), SOLO comprobar clases a esa misma hora
+      const candidates = scheduleSlots.filter((s) => {
         if (Number(s.day_of_week) !== dayNum) return false;
+        if (s.sport && studentSport && s.sport !== studentSport) return false;
         if (s.coach_id !== assignedCoachId) return false;
-        if (tariffId && s.tariff_id === tariffId) return true;
-
-        const sLevel = (s.level_label || '').trim().toLowerCase();
-        const sCat = (s.category_name || '').trim().toLowerCase();
-
-        if (
-          targetLevel &&
-          (sLevel === targetLevel ||
-            sCat === targetLevel ||
-            (targetLevel.length > 3 && (sLevel.includes(targetLevel) || targetLevel.includes(sLevel))))
-        ) {
-          return true;
+        if (explicitStartTime && (s.start_time || '').slice(0, 5) !== explicitStartTime) {
+          return false;
         }
-
-        if (
-          targetCat &&
-          (sLevel === targetCat ||
-            sCat === targetCat ||
-            (targetCat.length > 3 && (sCat.includes(targetCat) || targetCat.includes(sCat))))
-        ) {
-          return true;
-        }
-
-        return false;
+        return matchesLevelOrTariff(s);
       });
 
-      if (found) {
-        const currentStudentId = studentToEdit?.id;
-        const slotEnrollments = (enrollments || []).filter(
-          (e) => e.class_slot_id === found.id && e.student_id !== currentStudentId
-        );
-        const maxCap = Number(found.max_capacity) || Number(selectedTariff?.max_students) || 4;
-        const enrolledCount = slotEnrollments.length;
-        const isFull = enrolledCount >= maxCap;
+      if (candidates.length > 0) {
+        // Si hay varias clases del mismo nivel en ese día (en modo automático),
+        // priorizar alguna que aún tenga plazas disponibles antes de marcar completo
+        const evaluated = candidates.map((slot) => {
+          const slotEnrollments = (enrollments || []).filter(
+            (e) => e.class_slot_id === slot.id && e.student_id !== currentStudentId
+          );
+          const maxCap = Number(slot.max_capacity) || Number(selectedTariff?.max_students) || 4;
+          const enrolledCount = slotEnrollments.length;
+          return {
+            slot,
+            maxCap,
+            enrolledCount,
+            isFull: enrolledCount >= maxCap,
+          };
+        });
+
+        const chosen = evaluated.find((item) => !item.isFull) || evaluated[0];
+        const { slot: found, maxCap, enrolledCount, isFull } = chosen;
 
         const matchInfo = {
           dayNum,
@@ -247,6 +271,8 @@ export const StudentFormModal = ({
   }, [
     assignedCoachId,
     assignedDays,
+    explicitStartTime,
+    studentSport,
     tariffId,
     selectedTariff,
     scheduleSlots,
@@ -262,12 +288,17 @@ export const StudentFormModal = ({
   const nextAvailableTime = useMemo(() => {
     if (!assignedCoachId || assignedDays.length === 0) return '17:00';
 
-    // Si ya existe un grupo de este nivel, la hora del grupo manda
+    // Si el usuario eligió expresamente una hora, respetarla siempre
+    if (explicitStartTime) {
+      return explicitStartTime;
+    }
+
+    // Si ya existe un grupo de este nivel (sin hora explícita), la hora del grupo manda
     if (existingGroupMatches.length > 0 && existingGroupMatches[0]?.startTime) {
       return existingGroupMatches[0].startTime;
     }
 
-    const preferred = assignedTime || '17:00';
+    const preferred = '17:00';
     const cleanPref = preferred.slice(0, 5);
 
     const isBusyOnAnyDay = (timeStr) => {
@@ -303,7 +334,7 @@ export const StudentFormModal = ({
     }
 
     return cleanPref;
-  }, [assignedCoachId, assignedDays, assignedTime, existingGroupMatches, scheduleSlots]);
+  }, [assignedCoachId, assignedDays, explicitStartTime, existingGroupMatches, scheduleSlots]);
 
   const handleTariffChange = (newTariffId) => {
     setTariffId(newTariffId);
@@ -348,7 +379,8 @@ export const StudentFormModal = ({
       setConflictModalData({
         title: 'Clase Completa — Sin Plazas Libres',
         conflicts: fullClassConflicts.map((c) => c.message),
-        solution: 'Esta clase ya ha alcanzado el límite máximo de alumnos (4/4). No es posible crear ni matricular al alumno aquí. Selecciona otro día u otro monitor para continuar.',
+        solution:
+          'Esta clase ya ha alcanzado el límite máximo de alumnos. Selecciona otra hora (para crear una clase nueva), otro día o cambia de monitor para continuar.',
       });
       setShowConflictModal(true);
       return;
@@ -391,13 +423,14 @@ export const StudentFormModal = ({
 
         if (assignedDays.length > 0) {
           const effectiveStartTime =
-            assignedTime || existingGroupMatches[0]?.startTime || nextAvailableTime || '17:00';
+            explicitStartTime || existingGroupMatches[0]?.startTime || nextAvailableTime || '17:00';
 
           const result = await autoAssignStudentToSchedule({
             studentId: targetStudentId,
             coachId: assignedCoachId || null,
             daysOfWeek: assignedDays,
             startTime: effectiveStartTime,
+            explicitTime: Boolean(explicitStartTime),
             tariffId: tariffId || null,
             levelLabel: selectedTariff?.level_label || selectedTariff?.category_name || 'General',
             categoryName: selectedTariff?.category_name || 'General',
@@ -614,11 +647,10 @@ export const StudentFormModal = ({
                     key={day}
                     type="button"
                     onClick={() => handleToggleDay(day)}
-                    className={`py-2 text-xs font-black rounded-xl border transition-all cursor-pointer flex flex-col items-center justify-center gap-0.5 ${
-                      isSelected
-                        ? 'bg-[#0055A5] text-white border-[#0055A5] shadow-xs'
-                        : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-50'
-                    }`}
+                    className={`py-2 text-xs font-black rounded-xl border transition-all cursor-pointer flex flex-col items-center justify-center gap-0.5 ${isSelected
+                      ? 'bg-[#0055A5] text-white border-[#0055A5] shadow-xs'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-50'
+                      }`}
                     title={label}
                   >
                     <span>{short}</span>
@@ -670,7 +702,7 @@ export const StudentFormModal = ({
                     ))}
                   </div>
                   <p className="mt-2 text-[10px] text-rose-700 font-semibold leading-snug">
-                    Esta clase está al 100% de ocupación. No se puede crear el alumno aquí. Selecciona otro día disponible o cambia de monitor.
+                    Esta clase está al 100% de ocupación. Selecciona otra hora debajo para crear un nuevo grupo, elige otro día disponible o cambia de monitor.
                   </p>
                 </div>
               </div>
@@ -708,7 +740,13 @@ export const StudentFormModal = ({
               <label className="block text-[11px] font-bold text-slate-700">
                 Hora de la Clase <span className="text-[10px] font-normal text-slate-400">(Opcional)</span>
               </label>
-              {existingGroupMatches.length > 0 ? (
+              {explicitStartTime ? (
+                <span className="text-[10px] text-[#0055A5] font-semibold bg-blue-100/80 px-1.5 py-0.5 rounded">
+                  {existingGroupMatches.length > 0
+                    ? `Usa clase de las ${explicitStartTime}`
+                    : `Hora fijada: ${explicitStartTime}`}
+                </span>
+              ) : existingGroupMatches.length > 0 ? (
                 <span className="text-[10px] text-emerald-700 font-semibold bg-emerald-100/80 px-1.5 py-0.5 rounded">
                   Usa hora del grupo ({existingGroupMatches[0]?.startTime})
                 </span>
@@ -730,8 +768,8 @@ export const StudentFormModal = ({
                     {existingGroupMatches.length > 0
                       ? `Automática (${existingGroupMatches[0]?.startTime})`
                       : nextAvailableTime && nextAvailableTime !== '17:00'
-                      ? `Siguiente disponible (${nextAvailableTime})`
-                      : 'Por defecto (17:00)'}
+                        ? `Siguiente disponible (${nextAvailableTime})`
+                        : 'Por defecto (17:00)'}
                   </option>
                   {TIME_SLOTS.map((t) => (
                     <option key={t} value={t}>
@@ -749,11 +787,15 @@ export const StudentFormModal = ({
               />
             </div>
             <p className="text-[10px] text-slate-400 mt-1">
-              {existingGroupMatches.length > 0
+              {explicitStartTime
+                ? existingGroupMatches.length > 0
+                  ? `El monitor ya tiene una clase de este nivel a las ${explicitStartTime}. El alumno se añadirá a esa clase.`
+                  : `Se respetará la hora elegida (${explicitStartTime}) y se creará la clase en ese horario.`
+                : existingGroupMatches.length > 0
                 ? 'El monitor ya imparte este nivel en ese horario. Se agruparán juntos automáticamente.'
                 : nextAvailableTime && nextAvailableTime !== '17:00'
-                ? `El monitor ya tiene otra clase a las 17:00. Se creará automáticamente a las ${nextAvailableTime} (primera hora libre).`
-                : 'Si no indicas hora, se creará la clase a las 17:00 automáticamente.'}
+                  ? `El monitor ya tiene otra clase a las 17:00. Se creará automáticamente a las ${nextAvailableTime} (primera hora libre).`
+                  : 'Si no indicas hora, se creará la clase a las 17:00 automáticamente.'}
             </p>
           </div>
         </div>
@@ -811,15 +853,15 @@ export const StudentFormModal = ({
                 hasFullClassConflict
                   ? 'No se puede crear el alumno: la clase seleccionada está completa'
                   : hasHoursConflict
-                  ? 'Corrige el conflicto de horas vs días antes de guardar'
-                  : ''
+                    ? 'Corrige el conflicto de horas vs días antes de guardar'
+                    : ''
               }
             >
               {hasFullClassConflict
                 ? 'Clase Completa (Sin Plazas)'
                 : studentToEdit
-                ? 'Guardar Alumno'
-                : 'Crear e Inscribir Alumno'}
+                  ? 'Guardar Alumno'
+                  : 'Crear e Inscribir Alumno'}
             </Button>
           </div>
         </div>
